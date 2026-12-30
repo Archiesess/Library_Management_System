@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | QR Scanner &amp; Borrow</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script src="https://unpkg.com/qr-code-styling@1.6.0/lib/qr-code-styling.js"></script>
+</head>
+<body data-page="qr-scanner" data-title="QR Scanner &amp; Borrow" data-subtitle="Scan a book to borrow or return it">
+
+<main class="main">
+  <div class="content">
+    <div class="actions" id="pageActions"><a class="btn" href="visitors-logadmin.html">Visitors Log</a></div>
+    <div class="two-col">
+      <!-- Left Column: Camera Scanner & Dropdown -->
+      <div class="card">
+        <h2>1. Scan Book QR Code</h2>
+        <div id="reader">
+          <video id="video" playsinline muted hidden></video>
+          <p class="empty" id="cameraNote">Camera is off.</p>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="cameraBtn">Start Camera</button>
+        <div class="field field-spaced">
+          <label for="qrFile">Or scan a QR image file:</label>
+          <input type="file" id="qrFile" accept="image/*">
+        </div>
+        <div class="field field-spaced">
+          <label for="bookSelect">Or select a book manually:</label>
+          <select id="bookSelect"><option value="">Loading books from database...</option></select>
+        </div>
+      </div>
+
+      <!-- Right Column: Borrow/Return & Custom QR Generator -->
+      <div class="card">
+        <h2>2. Borrowing &amp; Status Panel</h2>
+        <div class="preview-box" id="preview">Scan a book QR code or choose from the list to view details.</div>
+
+        <form id="borrowForm" hidden>
+          <div id="visitorSection">
+            <label for="visitorInput">Search Visitor (name, email or contact) <span>*</span></label>
+            <div class="search-wrap">
+              <input id="visitorInput" placeholder="Type today's visitor name, email or number..." autocomplete="off">
+              <div class="results" id="results"></div>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block" id="confirmBtn">Confirm</button>
+        </form>
+
+        <div class="alert" id="alert"></div>
+
+        <div class="qr-sticker-box" id="qrStickerBox" hidden>
+          <span class="qr-branch-tag">QCPL – Roxas Branch</span>
+          <p id="qrCaption"></p>
+          <div class="qr-frame"><div id="qrCode"></div></div>
+          <button type="button" class="btn btn-sm" id="downloadQrBtn">Download QR PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+let book = null;
+let visitor = null;
+let lastScan = '';
+let catalogBooks = [];
+let catalogError = '';
+let todayVisitors = [];
+let visitorsLoadedDate = '';
+let pendingCode = param('book');
+
+function getLocalTodayYmd() {
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function formatBookCode(bookId) {
+  const digitsOnly = String(bookId ?? '').replace(/\D/g, '');
+  return digitsOnly ? `LIB ${digitsOnly.padStart(3, '0')}` : '';
+}
+
+function normalizeCode(raw) {
+  return String(raw ?? '')
+    .split('|')[0]
+    .trim()
+    .toLowerCase()
+    .replace(/^lib[\s_-]*0*/, 'lib ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeDbBook(row) {
+  const bookId = row.book_id ?? row.id ?? '';
+  const qr = row.qr || row.qr_code || formatBookCode(bookId);
+  const yearVal = row.publication_year ?? row.year ?? '';
+  const authorVal = row.author || row.publisher || '--';
+
+  return {
+    book_id: bookId,
+    qr,
+    title: row.title || 'Untitled Book',
+    author: authorVal,
+    publisher: row.publisher || '--',
+    year: yearVal || '--',
+    publication_year: yearVal,
+    synopsis: row.synopsis || '',
+    isbn: row.isbn || '--',
+    category: row.category_name || row.category || (row.category_id ? `Category ${row.category_id}` : 'General'),
+    category_id: row.category_id ?? null,
+    status: row.status || 'Available',
+    copy_number: Number(row.copy_number ?? 1),
+    copyCount: Number(row.copyCount ?? row.total_copies ?? 1),
+    available_copies: Number(row.available_copies ?? 1),
+    coverImg: row.cover_image || row.coverImg || '',
+    borrowedBy: row.borrowedBy || null,
+    hasHistory: Boolean(row.hasHistory)
+  };
+}
+
+function findCatalogBook(code) {
+  const raw = String(code ?? '').split('|')[0].trim();
+  if (!raw) return null;
+  const targetNorm = normalizeCode(raw);
+  const rawLower = raw.toLowerCase();
+
+  return catalogBooks.find(b =>
+    String(b.qr || '').toLowerCase() === rawLower ||
+    normalizeCode(b.qr) === targetNorm ||
+    String(b.book_id ?? '').toLowerCase() === rawLower ||
+    String(b.isbn || '').toLowerCase() === rawLower
+  ) || null;
+}
+
+function fillBooks() {
+  const currentQr = book ? book.qr : '';
+  const placeholder = catalogError
+    ? '-- Failed to load books from API --'
+    : catalogBooks.length
+      ? '-- Choose a book --'
+      : '-- No books found in database --';
+
+  $('bookSelect').innerHTML = `<option value="">${esc(placeholder)}</option>`
+    + catalogBooks.map(b => `<option value="${esc(b.qr)}">[${esc(b.qr)}] ${esc(b.title)} - Copy ${b.copy_number} (${esc(b.status)})</option>`).join('');
+  if (currentQr) $('bookSelect').value = currentQr;
+}
+
+function notify(type, text) {
+  $('alert').className = type ? 'alert ' + type : 'alert';
+  $('alert').textContent = text;
+}
+
+async function fetchEndpoint(url) {
+  const res = await fetch(url, { cache: 'no-store' });
+  const rawText = await res.text();
+  let data = null;
+  try {
+    data = JSON.parse(rawText);
+  } catch (_) {
+    throw new Error(`${url} returned HTTP ${res.status} (non-JSON)`);
+  }
+  if (!res.ok || !data || !data.success || !Array.isArray(data.books)) {
+    throw new Error((data && data.message) || `${url} returned HTTP ${res.status}`);
+  }
+  return data.books;
+}
+
+async function fetchCatalogBooks() {
+  catalogError = '';
+  const endpoints = ['api/inventory-books.php', 'api/get-books.php'];
+  let loaded = false;
+
+  for (const url of endpoints) {
+    try {
+      const rows = await fetchEndpoint(url);
+      catalogBooks = rows.map(normalizeDbBook);
+      loaded = true;
+      break;
+    } catch (err) {
+      catalogError = err instanceof Error ? err.message : 'Failed to load catalog.';
+    }
+  }
+
+  if (!loaded) {
+    catalogBooks = [];
+    notify('error', `Could not load books from database: ${catalogError}`);
+  } else {
+    catalogError = '';
+    notify('', '');
+  }
+
+  fillBooks();
+
+  const codeToLoad = book ? book.qr : pendingCode;
+  if (codeToLoad) {
+    loadBook(codeToLoad);
+  }
+}
+
+async function fetchTodayVisitors() {
+  const today = getLocalTodayYmd();
+  visitorsLoadedDate = today;
+  try {
+    const res = await fetch(`api/today-visitors.php?date=${encodeURIComponent(today)}`, { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok || !data.success || !Array.isArray(data.visitors)) {
+      throw new Error(data.message || 'Failed to load today\'s visitors.');
+    }
+    todayVisitors = data.visitors.filter(v => String(v.date || '').slice(0, 10) === today);
+  } catch (err) {
+    console.warn('Could not fetch today\'s visitors from MySQL:', err);
+    todayVisitors = [];
+  }
+}
+
+function loadBook(code) {
+  pendingCode = code;
+  const id = code.split('|')[0].trim();
+  const found = findCatalogBook(id);
+  book = found ? normalizeDbBook(found) : null;
+  visitor = null;
+  $('visitorInput').value = '';
+  $('borrowForm').hidden = !book;
+
+  if (!book) {
+    $('qrStickerBox').hidden = true;
+    $('preview').innerHTML = catalogError
+      ? `Could not verify Book QR <strong>${esc(code)}</strong>: ${esc(catalogError)}`
+      : `Book QR <strong>${esc(code)}</strong> not found in catalog.`;
+    return;
+  }
+
+  $('bookSelect').value = book.qr;
+  const lending = book.status === 'Available';
+  const modePill = lending
+    ? '<span class="mode-pill mode-borrow">Mode: Borrow Book</span>'
+    : book.status === 'Borrowed'
+      ? '<span class="mode-pill mode-return">Mode: Return Book</span>'
+      : '<span class="mode-pill mode-return">Mode: Update Status</span>';
+
+  const details = [['ISBN', book.isbn], ['Publisher', book.publisher], ['Year', book.year], ['Category', book.category]]
+    .map(([label, value]) => `<dt>${label}</dt><dd>${esc(value || '--')}</dd>`).join('');
+
+  $('preview').innerHTML = `
+    ${modePill}
+    <small class="book-qr-id">QR Code: ${esc(book.qr)} · Copy ${book.copy_number} of ${book.copyCount}</small>
+    <h3>${esc(book.title)}</h3>
+    <p>by ${esc(book.author || '--')}</p>
+    <div class="book-info">
+      <div class="cover">
+        ${book.coverImg
+          ? `<img src="${esc(book.coverImg)}" alt="Book cover">`
+          : `<div class="cover-text"><b>${esc(book.title)}</b><small>${esc(book.author || 'Author Name')}</small></div>`}
+      </div>
+      <dl>${details}</dl>
+    </div>
+    ${book.synopsis ? `<p class="book-description">${esc(book.synopsis)}</p>` : ''}
+    ${statusBadge(book.status)}
+    ${book.borrowedBy ? `<p class="book-borrower">Borrowed by <a href="visitors-logadmin.html?q=${encodeURIComponent(book.borrowedBy.name)}">${esc(book.borrowedBy.name)}</a></p>` : ''}
+    <p class="book-inventory-link"><a href="inventory.html?q=${encodeURIComponent(book.qr)}">View in Inventory →</a></p>`;
+
+  $('visitorSection').hidden = !lending;
+  $('confirmBtn').textContent = lending ? 'Confirm Borrow' : book.status === 'Borrowed' ? 'Confirm Return' : 'Mark as Available';
+
+  $('qrStickerBox').hidden = false;
+  $('qrCaption').textContent = `${book.qr} • ${book.title}`;
+  renderBookQr($('qrCode'), book);
+}
+
+async function showResults() {
+  const today = getLocalTodayYmd();
+  if (visitorsLoadedDate !== today) {
+    await fetchTodayVisitors();
+  }
+
+  const query = $('visitorInput').value.trim().toLowerCase();
+  const list = todayVisitors
+    .filter(v => String(v.date || '').slice(0, 10) === today)
+    .filter(v => `${v.name} ${v.contact_number || ''} ${v.email || ''}`.toLowerCase().includes(query));
+
+  $('results').innerHTML = list.map(v => {
+    const info = [v.contact_number, v.email].filter(Boolean).join(' · ');
+    const timeTag = v.time_in ? ` (In today: ${v.time_in})` : '';
+    return `<button type="button" class="result" data-id="${esc(v.log_book_id)}"><strong>${esc(v.name)}</strong><small>${esc(info)}${esc(timeTag)}</small></button>`;
+  }).join('') || `<div class="result">No visitor checked in today (${esc(today)}). Ask them to check in at the Visitor Kiosk first.</div>`;
+  $('results').style.display = 'block';
+}
+
+$('visitorInput').addEventListener('focus', () => { showResults(); });
+$('visitorInput').addEventListener('input', () => { visitor = null; showResults(); });
+document.addEventListener('click', e => {
+  const item = e.target.closest('[data-id]');
+  if (item) {
+    visitor = todayVisitors.find(v => String(v.log_book_id) === item.dataset.id) || null;
+    if (visitor) $('visitorInput').value = visitor.name;
+  }
+  if (item || !e.target.closest('.search-wrap')) $('results').style.display = 'none';
+});
+
+$('bookSelect').addEventListener('change', e => {
+  notify('', '');
+  if (e.target.value) loadBook(e.target.value);
+});
+
+$('downloadQrBtn').addEventListener('click', () => downloadBookQr($('qrCode'), book));
+
+$('borrowForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!book) return;
+
+  const { qr, book_id, title, status } = book;
+  const isBorrowing = status === 'Available';
+
+  if (isBorrowing && !visitor) {
+    return notify('error', 'Please search and select a visitor who checked in today.');
+  }
+
+  const activeLibrarian = typeof getProfile === 'function' ? getProfile() : null;
+  const librarianId = (activeLibrarian && activeLibrarian.librarian_id) ||
+    (typeof currentLibrarianId === 'function' ? currentLibrarianId() : null);
+
+  const payload = isBorrowing
+    ? {
+        action: 'borrow',
+        book_id,
+        qr,
+        user_id: visitor.log_book_id,
+        librarian_id: librarianId
+      }
+    : {
+        action: 'return',
+        book_id,
+        qr,
+        librarian_id: librarianId,
+        status: 'Available'
+      };
+
+  try {
+    const res = await fetch('api/borrow-book.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to update borrow status.');
+    }
+
+    if (isBorrowing) {
+      notify('success', `"${title}" is now Borrowed by ${visitor.name} (Log #${visitor.log_book_id}, Borrow #${data.borrow_id || 'saved'}).`);
+    } else {
+      notify('success', `"${title}" has been returned and set to Available in MySQL.`);
+    }
+
+    try { localStorage.setItem('dbah_books_updated_at', String(Date.now())); } catch (_) {}
+    if ('BroadcastChannel' in window) {
+      new BroadcastChannel('dbah_books_sync').postMessage({ type: 'BOOK_ADDED', at: Date.now() });
+    }
+
+    await fetchCatalogBooks();
+    loadBook(qr);
+  } catch (err) {
+    notify('error', err instanceof Error ? err.message : 'Failed to save transaction.');
+  }
+});
+
+fetchCatalogBooks();
+fetchTodayVisitors();
+
+window.addEventListener('storage', () => {
+  fetchCatalogBooks();
+  fetchTodayVisitors();
+});
+if ('BroadcastChannel' in window) {
+  const syncChannel = new BroadcastChannel('dbah_books_sync');
+  syncChannel.addEventListener('message', event => {
+    if (event.data && event.data.type === 'BOOK_ADDED') {
+      fetchCatalogBooks();
+      fetchTodayVisitors();
+    }
+  });
+}
+
+/* ---------- QR reading (camera or image file) ---------- */
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+let stream = null;
+let timer = null;
+
+function decode(source, width, height) {
+  const scale = Math.min(1, 800 / Math.max(width, height));
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const result = window.jsQR && jsQR(pixels.data, canvas.width, canvas.height);
+  return result ? result.data : '';
+}
+
+function onScan(text) {
+  if (text === lastScan) return;
+  lastScan = text;
+  setTimeout(() => lastScan = '', 4000);
+  notify('', '');
+  loadBook(text);
+}
+
+function stopCamera() {
+  clearInterval(timer);
+  if (stream) stream.getTracks().forEach(track => track.stop());
+  stream = null;
+  $('video').hidden = true;
+  $('cameraNote').hidden = false;
+  $('cameraNote').textContent = 'Camera is off.';
+  $('cameraBtn').textContent = 'Start Camera';
+}
+
+$('cameraBtn').addEventListener('click', async () => {
+  if (stream) return stopCamera();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    $('video').srcObject = stream;
+    await $('video').play();
+    $('video').hidden = false;
+    $('cameraNote').hidden = true;
+    $('cameraBtn').textContent = 'Stop Camera';
+    timer = setInterval(() => {
+      const v = $('video');
+      const text = v.videoWidth && decode(v, v.videoWidth, v.videoHeight);
+      if (text) onScan(text);
+    }, 250);
+  } catch (error) {
+    stopCamera();
+    $('cameraNote').textContent = 'Cannot open the camera. Allow camera permission, and open the page through localhost or https.';
+  }
+});
+
+$('qrFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    const text = decode(img, img.width, img.height);
+    URL.revokeObjectURL(img.src);
+    e.target.value = '';
+    if (!text) return notify('error', 'No QR code found in that image.');
+    notify('', '');
+    loadBook(text);
+  };
+  img.src = URL.createObjectURL(file);
+});
+</script>
+</body>
+</html>

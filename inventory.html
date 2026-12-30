@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | Book Inventory</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+  <script src="https://unpkg.com/qr-code-styling@1.6.0/lib/qr-code-styling.js"></script>
+</head>
+<body data-page="inventory" data-title="Book Inventory" data-subtitle="All registered books and their current status">
+
+<main class="main">
+  <div class="content">
+    <div class="actions" id="pageActions">
+      <button type="button" class="btn" id="exportCsvBtn">Export CSV</button>
+      <button type="button" class="btn btn-danger" id="removeBooksBtn" disabled>Remove Selected</button>
+      <a class="btn btn-primary" href="add-book.html">+ Add New Book</a>
+    </div>
+
+    <div class="stats stats--four">
+      <div class="stat">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Total Copies</span>
+            <strong id="cTotal">0</strong>
+          </div>
+          <div class="stat-icon icon-blue" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Available</span>
+            <strong id="cAvail">0</strong>
+          </div>
+          <div class="stat-icon icon-emerald" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Borrowed</span>
+            <strong id="cBorrowed">0</strong>
+          </div>
+          <div class="stat-icon icon-amber" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="stat">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Damaged / Missing</span>
+            <strong id="cDamaged">0</strong>
+          </div>
+          <div class="stat-icon icon-rose" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="text" id="search" placeholder="Search by Title, Publisher, ISBN, or Book ID (QR)...">
+      <select id="category"><option value="ALL">All Categories</option></select>
+      <select id="status">
+        <option value="ALL">All Statuses</option>
+        <option>Available</option>
+        <option>Borrowed</option>
+        <option>Damaged</option>
+        <option>Missing</option>
+        <option>Withdrawn</option>
+      </select>
+    </div>
+
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th class="check-col"><input type="checkbox" id="selectAll" aria-label="Select all books"></th>
+            <th>Cover</th>
+            <th>Book Details</th>
+            <th>Publisher / Year</th>
+            <th>ISBN / ID</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td colspan="8" class="empty">Loading books from database...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<div class="modal" id="qrModal">
+  <div class="modal-card">
+    <h2>Book QR Label</h2>
+    <div class="qr-box"><span class="qr-branch-tag">QCPL – Roxas Branch</span><div class="qr-frame"><div id="qrCode"></div></div><p id="qrCaption"></p></div>
+    <div class="modal-actions">
+      <button class="btn" id="closeQr">Close</button>
+      <button class="btn" id="printQr">Print QR Label</button>
+      <button class="btn btn-primary" id="downloadQr">Download QR Code</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="removeConfirmModal">
+  <div class="modal-card">
+    <h2 id="confirmTitle">Remove Book(s)</h2>
+    <p id="confirmMessage"></p>
+    <div id="confirmDetail" class="confirm-detail"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn" id="confirmCancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirmRemove">Confirm Remove</button>
+    </div>
+  </div>
+</div>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+let active = null;
+let catalogBooks = [];
+const selectedQrs = new Set();
+
+function formatBookCode(bookId) {
+  return `LIB ${String(bookId ?? '').padStart(3, '0')}`;
+}
+
+function normalizeDbBook(row) {
+  const bookId = row.book_id ?? row.id ?? '';
+  const qr = row.qr || formatBookCode(bookId);
+  const yearPart = row.publication_year ? ` (${row.publication_year})` : '';
+  const publisherText = row.publisher ? `${row.publisher}${yearPart}` : (row.author || '--');
+
+  return {
+    book_id: bookId,
+    qr,
+    title: row.title || 'Untitled Book',
+    author: publisherText,
+    publisher: row.publisher || '--',
+    publication_year: row.publication_year || '',
+    synopsis: row.synopsis || '',
+    isbn: row.isbn || '--',
+    category: row.category_name || row.category || (row.category_id ? `Category ${row.category_id}` : 'General'),
+    category_id: row.category_id ?? null,
+    status: row.status || 'Available',
+    copy_number: Number(row.copy_number ?? 1),
+    copyCount: Number(row.copyCount ?? row.total_copies ?? 1),
+    available_copies: Number(row.available_copies ?? 1),
+    coverImg: row.cover_image || row.coverImg || '',
+    borrowedBy: row.borrowedBy || null,
+    hasHistory: Boolean(row.hasHistory)
+  };
+}
+
+function populateCategoryFilter(books) {
+  const select = $('category');
+  const previous = select.value || 'ALL';
+  const names = [...new Set(books.map(b => b.category).filter(Boolean))].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+  );
+
+  select.innerHTML = `<option value="ALL">All Categories</option>` +
+    names.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join('');
+
+  if (names.includes(previous)) {
+    select.value = previous;
+  }
+}
+
+function getFilteredBooks(allBooks = catalogBooks) {
+  const query = $('search').value.trim().toLowerCase();
+  const category = $('category').value;
+  const status = $('status').value;
+  return allBooks.filter(b =>
+    [b.title, b.author, b.publisher, b.isbn, b.qr, String(b.book_id)]
+      .join(' ')
+      .toLowerCase()
+      .includes(query) &&
+    (category === 'ALL' || b.category === category) &&
+    (status === 'ALL' || b.status === status)
+  );
+}
+
+function updateSelectionUI() {
+  const count = selectedQrs.size;
+  const removeBtn = $('removeBooksBtn');
+  removeBtn.disabled = count === 0;
+  removeBtn.textContent = count > 0 ? `Remove Selected (${count})` : 'Remove Selected';
+
+  const exportBtn = $('exportCsvBtn');
+  exportBtn.textContent = count > 0 ? `Export CSV (${count})` : 'Export CSV';
+
+  const visibleBoxes = [...document.querySelectorAll('.book-check')];
+  const allChecked = visibleBoxes.length > 0 && visibleBoxes.every(cb => cb.checked);
+  const someChecked = visibleBoxes.some(cb => cb.checked);
+  $('selectAll').checked = allChecked;
+  $('selectAll').indeterminate = someChecked && !allChecked;
+}
+
+const confirmModal = $('removeConfirmModal');
+const confirmTitle = $('confirmTitle');
+const confirmMessage = $('confirmMessage');
+const confirmDetail = $('confirmDetail');
+const confirmCancel = $('confirmCancel');
+const confirmRemove = $('confirmRemove');
+
+function showConfirm(options) {
+  return new Promise(resolve => {
+    const title = options.title || '';
+    const message = options.message || '';
+    const detail = options.detail || '';
+    const showAction = options.showAction !== false;
+    const confirmLabel = options.confirmLabel || 'Confirm Remove';
+    const cancelLabel = options.cancelLabel || 'OK';
+
+    const cleanup = () => {
+      confirmModal.classList.remove('open');
+      confirmModal.removeEventListener('click', backdropClick);
+      confirmCancel.removeEventListener('click', onCancel);
+      confirmRemove.removeEventListener('click', onRemove);
+    };
+    const onCancel = () => { cleanup(); resolve(false); };
+    const onRemove = () => { cleanup(); resolve(true); };
+    const backdropClick = e => { if (e.target === e.currentTarget) onCancel(); };
+
+    confirmTitle.textContent = title;
+    confirmMessage.textContent = message;
+    confirmDetail.innerHTML = detail;
+    confirmDetail.style.display = detail ? 'block' : 'none';
+    confirmRemove.style.display = showAction ? '' : 'none';
+    confirmRemove.textContent = confirmLabel;
+    confirmCancel.textContent = cancelLabel;
+
+    confirmCancel.addEventListener('click', onCancel);
+    confirmRemove.addEventListener('click', onRemove);
+    confirmModal.addEventListener('click', backdropClick);
+    confirmModal.classList.add('open');
+  });
+}
+
+function bookRow(b) {
+  const isChecked = selectedQrs.has(b.qr);
+  const cover = b.coverImg
+    ? `<div class="mini-cover img"><img src="${esc(b.coverImg)}" alt=""></div>`
+    : `<div class="mini-cover">${esc((b.title || 'BOOK').slice(0, 14))}</div>`;
+  const borrower = b.status === 'Borrowed' && b.borrowedBy
+    ? `<br><small>Borrowed by <a href="visitors-logadmin.html?q=${encodeURIComponent(b.borrowedBy.name)}">${esc(b.borrowedBy.name)}</a></small>` : '';
+  const circulate = b.status === 'Available' ? 'Borrow' : b.status === 'Borrowed' ? 'Return' : '';
+  const options = ['Available', 'Damaged', 'Missing', ...(b.status === 'Borrowed' ? ['Borrowed'] : ['Withdrawn'])]
+    .map(s => `<option ${s === b.status ? 'selected' : ''}>${s}</option>`).join('');
+
+  return `<tr class="${isChecked ? 'is-selected' : ''} ${b.status === 'Withdrawn' ? 'is-withdrawn' : ''}">
+    <td class="check-col"><input type="checkbox" class="book-check" value="${esc(b.qr)}" ${isChecked ? 'checked' : ''} aria-label="Select ${esc(b.title)}"></td>
+    <td>${cover}</td>
+    <td><strong>${esc(b.title)}</strong><br><small>Copy ${b.copy_number} of ${b.copyCount}</small>${borrower}</td>
+    <td>${esc(b.author)}</td>
+    <td>${esc(b.isbn || '--')}<br><small>${esc(b.qr)}</small></td>
+    <td><span class="badge gray">${esc(b.category || 'General')}</span></td>
+    <td>${statusBadge(b.status)}</td>
+    <td><div class="row-actions">
+      <button type="button" class="btn btn-sm" data-qr="${esc(b.qr)}">View QR</button>
+      ${circulate ? `<a class="btn btn-sm btn-primary" href="${bookLink(b.qr)}">${circulate}</a>` : ''}
+      <select data-status="${esc(b.qr)}" aria-label="Change status">${options}</select>
+    </div></td>
+  </tr>`;
+}
+
+function render(serverStats = null) {
+  const books = catalogBooks;
+  const count = (...s) => books.filter(b => s.includes(b.status)).length;
+
+  $('cTotal').textContent = serverStats ? serverStats.total : books.filter(b => b.status !== 'Withdrawn').length;
+  $('cAvail').textContent = serverStats ? serverStats.available : count('Available');
+  $('cBorrowed').textContent = serverStats ? serverStats.borrowed : count('Borrowed');
+  $('cDamaged').textContent = serverStats ? serverStats.damaged_missing : count('Damaged', 'Missing');
+
+  const validQrs = new Set(books.map(b => b.qr));
+  for (const qr of selectedQrs) {
+    if (!validQrs.has(qr)) selectedQrs.delete(qr);
+  }
+
+  const list = getFilteredBooks(books);
+  $('rows').innerHTML = list.map(bookRow).join('') || '<tr><td colspan="8" class="empty">No books found.</td></tr>';
+  updateSelectionUI();
+}
+
+async function fetchBooksFromDb() {
+  try {
+    const res = await fetch('api/inventory-books.php', { cache: 'no-store' });
+    const data = await res.json();
+    if (!res.ok || !data.success || !Array.isArray(data.books)) {
+      throw new Error(data.message || 'Invalid response from api/inventory-books.php');
+    }
+    catalogBooks = data.books.map(normalizeDbBook);
+    populateCategoryFilter(catalogBooks);
+    render(data.stats || null);
+  } catch (err) {
+    console.warn('Falling back to local DB copies:', err);
+    if (typeof getBooks === 'function') {
+      catalogBooks = getBooks().map(normalizeDbBook);
+      populateCategoryFilter(catalogBooks);
+      render(null);
+    } else {
+      $('rows').innerHTML = `<tr><td colspan="8" class="empty">Could not load books: ${esc(err.message)}</td></tr>`;
+    }
+  }
+}
+
+function csvRow(cells) {
+  return cells.map(val => `"${String(val ?? '').replace(/"/g, '""')}"`).join(',');
+}
+
+function exportInventoryCsv() {
+  const allBooks = catalogBooks;
+  const exportList = selectedQrs.size > 0
+    ? allBooks.filter(b => selectedQrs.has(b.qr))
+    : getFilteredBooks(allBooks);
+
+  const headers = ['Book ID (QR)', 'Title', 'Copy', 'Publisher / Year', 'ISBN', 'Category', 'Status', 'Current Borrower'];
+  const rows = exportList.map(b => csvRow([
+    b.qr,
+    b.title,
+    `Copy ${b.copy_number} of ${b.copyCount}`,
+    b.author,
+    b.isbn || '',
+    b.category || 'General',
+    b.status,
+    b.status === 'Borrowed' && b.borrowedBy ? b.borrowedBy.name : ''
+  ]));
+
+  const csv = '\uFEFF' + [csvRow(headers), ...rows].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `QCPL-Roxas-Inventory-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+$('search').value = param('q');
+if (param('status')) $('status').value = param('status');
+$('search').addEventListener('input', () => render());
+$('category').addEventListener('change', () => render());
+$('status').addEventListener('change', () => render());
+$('exportCsvBtn').addEventListener('click', exportInventoryCsv);
+
+$('selectAll').addEventListener('change', e => {
+  document.querySelectorAll('.book-check').forEach(cb => {
+    cb.checked = e.target.checked;
+    const row = cb.closest('tr');
+    if (e.target.checked) {
+      selectedQrs.add(cb.value);
+      row.classList.add('is-selected');
+    } else {
+      selectedQrs.delete(cb.value);
+      row.classList.remove('is-selected');
+    }
+  });
+  updateSelectionUI();
+});
+
+$('rows').addEventListener('change', async e => {
+  if (e.target.classList.contains('book-check')) {
+    const qr = e.target.value;
+    const row = e.target.closest('tr');
+    if (e.target.checked) {
+      selectedQrs.add(qr);
+      row.classList.add('is-selected');
+    } else {
+      selectedQrs.delete(qr);
+      row.classList.remove('is-selected');
+    }
+    updateSelectionUI();
+    return;
+  }
+
+  const qr = e.target.dataset.status;
+  if (qr) {
+    const nextStatus = e.target.value;
+    const targetBook = catalogBooks.find(b => b.qr === qr);
+    try {
+      const res = await fetch('api/borrow-book.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'status',
+          book_id: targetBook ? targetBook.book_id : null,
+          qr,
+          status: nextStatus
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'Failed to update status in database.');
+      }
+      await fetchBooksFromDb();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not update book status.');
+      await fetchBooksFromDb();
+    }
+  }
+});
+
+$('removeBooksBtn').addEventListener('click', async () => {
+  if (selectedQrs.size === 0) return;
+
+  const targets = catalogBooks.filter(b => selectedQrs.has(b.qr));
+  const borrowed = targets.filter(b => b.status === 'Borrowed');
+
+  if (borrowed.length > 0) {
+    const names = borrowed.map(b => `• ${esc(b.title)} (${esc(b.qr)})`).join('<br>');
+    await showConfirm({
+      title: 'Cannot Remove Borrowed Copy(ies)',
+      message: 'Please mark them as returned first before removing them from the catalog.',
+      detail: names,
+      showAction: false
+    });
+    return;
+  }
+
+  const withHistory = targets.filter(b => b.hasHistory).length;
+  const label = targets.length === 1
+    ? `"${esc(targets[0].title)}" (${esc(targets[0].qr)})`
+    : `${targets.length} selected copies`;
+  const note = withHistory
+    ? `${withHistory} of them ${withHistory === 1 ? 'has' : 'have'} borrowing history, so ${withHistory === 1 ? 'it' : 'they'} will be marked "Withdrawn" instead of deleted. The borrowing records stay intact.`
+    : '';
+
+  const confirmed = await showConfirm({
+    title: 'Remove from Catalog',
+    message: `Remove ${label}?`,
+    detail: note,
+    confirmLabel: 'Confirm Remove',
+    cancelLabel: 'Cancel'
+  });
+  if (!confirmed) return;
+
+  if (typeof DB !== 'undefined' && typeof DB.removeCopies === 'function') {
+    DB.removeCopies([...selectedQrs]);
+  }
+  catalogBooks = catalogBooks.filter(b => !selectedQrs.has(b.qr));
+  selectedQrs.clear();
+  render();
+});
+
+$('rows').addEventListener('click', e => {
+  const book = catalogBooks.find(b => b.qr === e.target.dataset.qr);
+  if (!book) return;
+  active = book;
+  renderBookQr($('qrCode'), book);
+  $('qrCaption').textContent = book.qr;
+  $('qrModal').classList.add('open');
+});
+
+$('closeQr').addEventListener('click', () => $('qrModal').classList.remove('open'));
+$('qrModal').addEventListener('click', e => {
+  if (e.target === e.currentTarget) $('qrModal').classList.remove('open');
+});
+$('printQr').addEventListener('click', printBookQr);
+$('downloadQr').addEventListener('click', () => downloadBookQr($('qrCode'), active));
+
+window.addEventListener('storage', fetchBooksFromDb);
+if ('BroadcastChannel' in window) {
+  const syncChannel = new BroadcastChannel('dbah_books_sync');
+  syncChannel.addEventListener('message', event => {
+    if (event.data && event.data.type === 'BOOK_ADDED') {
+      fetchBooksFromDb();
+    }
+  });
+}
+
+fetchBooksFromDb();
+</script>
+</body>
+</html>
+

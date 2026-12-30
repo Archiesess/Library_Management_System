@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body data-page="dashboard" data-title="Dashboard" data-subtitle="Today at a glance">
+
+<main class="main">
+  <div class="content">
+
+    <!-- Topbar Action Buttons (moved into .topbar by admin.js) -->
+    <div class="actions" id="pageActions">
+      <a class="btn" href="visitor-login.html" target="_blank">Open Visitor Kiosk</a>
+      <a class="btn btn-primary" href="qr-scanner.html">Scan / Borrow Book</a>
+    </div>
+
+    <!-- Welcome Banner -->
+    <div class="welcome-banner">
+      <div class="welcome-text">
+        <div class="live-pill">
+          <span class="pulse-dot"></span>
+          <span>Kiosk Sync Active</span>
+          <span>•</span>
+          <span id="liveDateTime">Loading time...</span>
+        </div>
+        <h1>Welcome to Quezon City Public Library - Roxas Branch</h1>
+        <p>Monitor live visitor check-ins, active book circulations, and daily branch activity.</p>
+      </div>
+    </div>
+
+    <!-- 4-Card Clickable KPI Row -->
+    <div class="stats stats-grid stats--four">
+      <a class="stat stat-card" href="visitors-logadmin.html">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Visitors Today</span>
+            <strong id="statToday">0</strong>
+          </div>
+          <div class="stat-icon icon-emerald">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </div>
+        </div>
+        <div class="stat-bottom">
+          <small>Checked in today</small>
+          <span class="stat-arrow">View →</span>
+        </div>
+      </a>
+
+      <a class="stat stat-card" href="inventory.html?status=Borrowed">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Active Borrowed Books</span>
+            <strong id="statBorrowed">0</strong>
+          </div>
+          <div class="stat-icon icon-amber">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </div>
+        </div>
+        <div class="stat-bottom">
+          <small>Checked out by visitors</small>
+          <span class="stat-arrow">View →</span>
+        </div>
+      </a>
+
+      <a class="stat stat-card" href="visitors-logadmin.html">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Total Visitors Logged</span>
+            <strong id="statTotal">0</strong>
+          </div>
+          <div class="stat-icon icon-blue">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </div>
+        </div>
+        <div class="stat-bottom">
+          <small>All recorded check-ins</small>
+          <span class="stat-arrow">View →</span>
+        </div>
+      </a>
+
+      <a class="stat stat-card" href="inventory.html">
+        <div class="stat-top">
+          <div class="stat-info">
+            <span>Total Book Copies</span>
+            <strong id="statBooksTotal">0</strong>
+          </div>
+          <div class="stat-icon icon-indigo">
+            <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          </div>
+        </div>
+        <div class="stat-bottom">
+          <small id="statBooksAvail">0 available on shelf</small>
+          <span class="stat-arrow">View →</span>
+        </div>
+      </a>
+    </div>
+
+    <!-- Full-Width Recent Activity Table -->
+    <div class="dash-workspace">
+      <div class="table-card">
+        <div class="table-head">
+          <h2>Recent Visitors &amp; Borrowed Books</h2>
+          <div class="table-actions">
+            <a class="sub-link" href="add-book.html">+ Register New Book</a>
+            <a href="visitors-logadmin.html">View Full Log Book →</a>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Visitor &amp; Email</th>
+              <th>Contact &amp; Age</th>
+              <th>Time In</th>
+              <th>Borrowed Books</th>
+              <th>Book Status</th>
+            </tr>
+          </thead>
+          <tbody id="rows">
+            <tr><td colspan="5" class="empty">Loading recent visitors from database...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+// Clear legacy localStorage visitor entries so dashboard only reflects MySQL log_book
+try {
+  localStorage.removeItem('library_visitors_log');
+  const rawDb = localStorage.getItem('qcpl_db_v1');
+  if (rawDb) {
+    const parsed = JSON.parse(rawDb);
+    if (parsed && typeof parsed === 'object') {
+      parsed.users = [];
+      parsed.log_book = [];
+      parsed.borrowing_records = [];
+      localStorage.setItem('qcpl_db_v1', JSON.stringify(parsed));
+    }
+  }
+} catch (e) { /* ignore storage errors */ }
+
+let liveVisits = [];
+let dbBooks = [];
+let dbBookStats = null;
+let hasLoadedOnce = false;
+let lastSnapshot = '';
+let isFetchingVisitors = false;
+let isFetchingBooks = false;
+
+function getLocalYMD(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function updateClock() {
+  const now = new Date();
+  $('liveDateTime').textContent = now.toLocaleDateString('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric'
+  }) + ' • ' + now.toLocaleTimeString('en-US', {
+    hour: '2-digit', minute: '2-digit'
+  });
+}
+
+function renderBookStats() {
+  const activeBorrowingsFromVisits = liveVisits.reduce((sum, v) => {
+    const list = Array.isArray(v.borrowings) ? v.borrowings : [];
+    return sum + list.filter(b => ['borrowed', 'overdue'].includes(String(b.status || '').toLowerCase())).length;
+  }, 0);
+
+  if (dbBookStats || dbBooks.length > 0) {
+    const activeBooks = dbBooks.filter(b => b.status !== 'Withdrawn');
+    const totalCopies = dbBookStats && typeof dbBookStats.total === 'number'
+      ? dbBookStats.total
+      : activeBooks.reduce((sum, b) => sum + Math.max(1, Number(b.total_copies ?? b.copyCount ?? 1)), 0);
+
+    const availableCopies = dbBookStats && typeof dbBookStats.available === 'number'
+      ? dbBookStats.available
+      : activeBooks.filter(b => b.status === 'Available')
+          .reduce((sum, b) => sum + Math.max(1, Number(b.available_copies ?? 1)), 0);
+
+    const borrowedFromBooks = dbBookStats && typeof dbBookStats.borrowed === 'number'
+      ? dbBookStats.borrowed
+      : activeBooks.filter(b => b.status === 'Borrowed').length;
+
+    const borrowedCount = Math.max(borrowedFromBooks, activeBorrowingsFromVisits);
+    const titles = new Set(activeBooks.map(b => b.book_id ?? b.title)).size;
+
+    $('statBorrowed').textContent = borrowedCount;
+    $('statBooksTotal').textContent = totalCopies;
+    $('statBooksAvail').textContent = `${titles} title${titles === 1 ? '' : 's'} · ${availableCopies} available`;
+    return;
+  }
+
+  const copies = typeof getBooks === 'function'
+    ? getBooks().filter(b => b.status !== 'Withdrawn')
+    : [];
+  const borrowedCount = Math.max(copies.filter(b => b.status === 'Borrowed').length, activeBorrowingsFromVisits);
+  const titles = new Set(copies.map(b => b.book_id)).size;
+
+  $('statBorrowed').textContent = borrowedCount;
+  $('statBooksTotal').textContent = copies.length;
+  $('statBooksAvail').textContent = `${titles} title${titles === 1 ? '' : 's'} · ${copies.filter(b => b.status === 'Available').length} available`;
+}
+
+async function fetchBookStatsFromDb() {
+  if (isFetchingBooks) return;
+  isFetchingBooks = true;
+
+  try {
+    const res = await fetch('api/inventory-books.php?_=' + Date.now(), { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data && data.success && Array.isArray(data.books)) {
+      dbBooks = data.books;
+      dbBookStats = data.stats || null;
+      renderBookStats();
+    }
+  } catch (err) {
+    console.warn('Could not load book stats from api/inventory-books.php:', err);
+  } finally {
+    isFetchingBooks = false;
+  }
+}
+
+function render() {
+  renderBookStats();
+  if (!hasLoadedOnce) return;
+
+  const todayYMD = getLocalYMD();
+  const todayCount = liveVisits.filter(v => v.date === todayYMD).length;
+
+  $('statToday').textContent = todayCount;
+  $('statTotal').textContent = liveVisits.length;
+
+  $('rows').innerHTML = liveVisits.slice(0, 8).map(v => visitorRow(v, false)).join('')
+    || '<tr><td colspan="5" class="empty">No visitors logged yet. Open Visitor Check-In to log a visitor.</td></tr>';
+}
+
+async function fetchVisitorsFromDb(forceRender = false) {
+  if (isFetchingVisitors) return;
+  isFetchingVisitors = true;
+
+  try {
+    const res = await fetch('api/get-visitors.php?_=' + Date.now(), { cache: 'no-store' });
+    const rawText = await res.text();
+
+    let data = null;
+    try {
+      data = JSON.parse(rawText);
+    } catch (parseErr) {
+      console.error('Invalid JSON from api/get-visitors.php:', rawText);
+      if (!hasLoadedOnce) {
+        hasLoadedOnce = true;
+        $('rows').innerHTML = '<tr><td colspan="5" class="empty">Invalid response from api/get-visitors.php (check Console).</td></tr>';
+      }
+      return;
+    }
+
+    if (!res.ok || !data || !data.ok || !Array.isArray(data.visits)) {
+      console.error('API error from api/get-visitors.php:', res.status, data);
+      if (!hasLoadedOnce) {
+        hasLoadedOnce = true;
+        const msg = (data && data.message) ? data.message : 'Unable to load visitor logs from database.';
+        $('rows').innerHTML = `<tr><td colspan="5" class="empty">${msg}</td></tr>`;
+      }
+      return;
+    }
+
+    const snapshot = JSON.stringify(data.visits);
+    const shouldRender = !hasLoadedOnce || forceRender || snapshot !== lastSnapshot;
+    lastSnapshot = snapshot;
+    hasLoadedOnce = true;
+
+    if (shouldRender) {
+      liveVisits = data.visits.map(v => ({
+        ...v,
+        borrowings: Array.isArray(v.borrowings) ? v.borrowings : [],
+        hasUnreturned: Boolean(v.hasUnreturned)
+      }));
+      render();
+    }
+  } catch (err) {
+    console.error('Fetch failed for api/get-visitors.php:', err);
+    if (!hasLoadedOnce) {
+      hasLoadedOnce = true;
+      $('rows').innerHTML = '<tr><td colspan="5" class="empty">Network error loading visitor logs from database.</td></tr>';
+    }
+  } finally {
+    isFetchingVisitors = false;
+  }
+}
+
+function refreshAll() {
+  fetchBookStatsFromDb();
+  fetchVisitorsFromDb(true);
+}
+
+window.addEventListener('storage', refreshAll);
+if ('BroadcastChannel' in window) {
+  const syncChannel = new BroadcastChannel('dbah_books_sync');
+  syncChannel.addEventListener('message', refreshAll);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshAll();
+});
+
+updateClock();
+renderBookStats();
+fetchBookStatsFromDb();
+setInterval(updateClock, 1000);
+fetchVisitorsFromDb(true);
+setInterval(() => {
+  fetchVisitorsFromDb(false);
+  fetchBookStatsFromDb();
+}, 3000);
+</script>
+</body>
+</html>

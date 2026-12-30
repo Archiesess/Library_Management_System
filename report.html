@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | Reports &amp; Analytics</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body data-page="reports" data-title="Reports &amp; Analytics" data-subtitle="Circulation metrics, catalog health, and visitor insights">
+
+<main class="main">
+  <div class="content">
+    <div class="actions" id="pageActions">
+      <button type="button" class="btn" id="exportCsvBtn">Export CSV</button>
+      <button type="button" class="btn btn-primary" id="printReportBtn">Print Report</button>
+    </div>
+
+    <!-- Print-only Official Header -->
+    <div class="print-report-header">
+      <h1>Quezon City Public Library – Roxas Branch</h1>
+      <p id="printMeta">Library Statistical &amp; Circulation Report</p>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="toolbar">
+      <select id="periodFilter" aria-label="Filter report timeframe">
+        <option value="ALL">All-Time Records</option>
+        <option value="TODAY">Today</option>
+        <option value="MONTH">This Month</option>
+      </select>
+      <select id="categoryFilter" aria-label="Filter by book category">
+        <option value="ALL">All Categories</option>
+      </select>
+    </div>
+
+    <div id="reportNotice" class="alert error" style="display:none; margin-bottom:16px;"></div>
+
+    <!-- KPI Summary Cards -->
+    <div class="stats stats--four">
+      <div class="stat"><span>Total Books</span><strong id="kpiBooks">0</strong></div>
+      <div class="stat"><span>Total Borrows</span><strong id="kpiBorrows">0</strong></div>
+      <div class="stat"><span>Active Loans</span><strong id="kpiActiveLoans">0</strong></div>
+      <div class="stat"><span>Visitor Check-Ins</span><strong id="kpiVisitors">0</strong></div>
+    </div>
+
+    <!-- Circulation & Visitor Trends -->
+    <div class="card trend-chart-card">
+      <div class="panel-head">
+        <h2>Circulation &amp; Visitor Activity</h2>
+        <span class="panel-sub" id="trendSub">Daily activity overview</span>
+      </div>
+      <div class="trend-chart-container">
+        <canvas id="activityChart"></canvas>
+        <img id="activityChartPrintImg" class="print-chart-img" alt="Circulation and Visitor Activity Chart">
+      </div>
+    </div>
+
+    <!-- Visual Analytics Grid -->
+    <div class="report-grid">
+      <div class="card">
+        <div class="panel-head">
+          <h2>Collection Health Breakdown</h2>
+          <span class="panel-sub" id="healthRate">0% Available</span>
+        </div>
+        <div class="bar-list" id="statusChart"></div>
+      </div>
+
+      <div class="card">
+        <div class="panel-head">
+          <h2>Top Categories by Catalog Volume</h2>
+          <span class="panel-sub">Top 6</span>
+        </div>
+        <div class="bar-list" id="categoryChart"></div>
+      </div>
+    </div>
+
+    <div class="report-grid">
+      <!-- Most Borrowed Books -->
+      <div class="table-card">
+        <div class="panel-head">
+          <h2>Most Borrowed Books</h2>
+          <span class="panel-sub">Ranked by circulation count</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Book ID &amp; Title</th>
+              <th>Category</th>
+              <th>Times Borrowed</th>
+            </tr>
+          </thead>
+          <tbody id="topBooksRows"></tbody>
+        </table>
+      </div>
+
+      <!-- Inventory Audit: Damaged & Missing -->
+      <div class="table-card">
+        <div class="panel-head">
+          <h2>Inventory Audit (Damaged / Missing)</h2>
+          <span class="panel-sub" id="auditCount">0 flagged</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Book ID</th>
+              <th>Title</th>
+              <th>Author</th>
+              <th>Condition</th>
+            </tr>
+          </thead>
+          <tbody id="auditRows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+(function () {
+  let trendChartInstance = null;
+  let latestReportData = null;
+  let isFetchingReports = false;
+
+  function setError(message) {
+    const el = $('reportNotice');
+    if (!el) return;
+    if (message) {
+      el.textContent = message;
+      el.style.display = 'block';
+    } else {
+      el.textContent = '';
+      el.style.display = 'none';
+    }
+  }
+
+  function populateCategories(categories) {
+    const select = $('categoryFilter');
+    if (!select) return;
+    const previous = select.value || 'ALL';
+    const list = Array.isArray(categories) ? categories : [];
+
+    select.innerHTML = '<option value="ALL">All Categories</option>' +
+      list.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+
+    if (list.includes(previous)) {
+      select.value = previous;
+    }
+  }
+
+  function renderBars(container, items, total) {
+    if (!container) return;
+    if (!Array.isArray(items) || !items.length || total <= 0) {
+      container.innerHTML = '<p class="empty report-empty">No data available for this selection.</p>';
+      return;
+    }
+    container.innerHTML = items.map(item => {
+      const val = Number(item.value || 0);
+      const pct = Math.min(100, Math.round((val / total) * 100));
+      return `
+        <div>
+          <div class="bar-item-head">
+            <span><strong>${esc(item.label)}</strong></span>
+            <span>${val} (${pct}%)</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill ${esc(item.color || '')}" style="width: ${pct}%;"></div>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  function renderTrendChart(trendPoints, period) {
+    const canvas = $('activityChart');
+    if (!canvas || typeof Chart === 'undefined') return;
+
+    const points = Array.isArray(trendPoints) ? trendPoints : [];
+    const labels = points.length ? points.map(p => String(p.label || '')) : ['No Data'];
+    const visitData = points.length ? points.map(p => Number(p.visits || 0)) : [0];
+    const borrowData = points.length ? points.map(p => Number(p.borrows || 0)) : [0];
+
+    const subEl = $('trendSub');
+    if (subEl) {
+      subEl.textContent = period === 'TODAY'
+        ? 'Today’s activity'
+        : `Showing last ${points.length} active day(s)`;
+    }
+
+    if (trendChartInstance) {
+      trendChartInstance.destroy();
+      trendChartInstance = null;
+    }
+
+    try {
+      trendChartInstance = new Chart(canvas, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Visitor Check-Ins',
+              data: visitData,
+              borderColor: '#1e3a8a',
+              backgroundColor: 'rgba(30, 58, 138, 0.08)',
+              borderWidth: 2,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 3
+            },
+            {
+              label: 'Books Borrowed',
+              data: borrowData,
+              borderColor: '#16a34a',
+              backgroundColor: 'rgba(22, 163, 74, 0.08)',
+              borderWidth: 2,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 3
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: {
+            onComplete: () => {
+              const printImg = $('activityChartPrintImg');
+              if (printImg && trendChartInstance) {
+                printImg.src = trendChartInstance.toBase64Image();
+              }
+            }
+          },
+          plugins: {
+            legend: {
+              position: 'top',
+              align: 'end',
+              labels: {
+                boxWidth: 10,
+                usePointStyle: true,
+                font: { family: "'Plus Jakarta Sans', sans-serif", size: 12 }
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 } }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: {
+                stepSize: 1,
+                precision: 0,
+                font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 }
+              },
+              grid: { color: '#f1f5f9' }
+            }
+          }
+        }
+      });
+    } catch (chartErr) {
+      console.error('Chart render error:', chartErr);
+    }
+  }
+
+  function renderReportData(data) {
+    latestReportData = data;
+
+    const period = data.period || ($('periodFilter') && $('periodFilter').value) || 'ALL';
+    const cat = data.category || ($('categoryFilter') && $('categoryFilter').value) || 'ALL';
+    const kpis = data.kpis || {};
+    const health = data.health || {};
+
+    const totalBooks = Number(kpis.total_books || 0);
+    const totalBorrows = Number(kpis.total_borrows || 0);
+    const activeLoans = Number(kpis.active_loans || 0);
+    const visitorCheckIns = Number(kpis.visitor_check_ins || 0);
+
+    const availableCount = Number(health.available || 0);
+    const borrowedCount = Number(health.borrowed || 0);
+    const damagedCount = Number(health.damaged || 0);
+    const missingCount = Number(health.missing || 0);
+
+    const topCats = Array.isArray(data.top_categories) ? data.top_categories : [];
+    const rankedBooks = Array.isArray(data.most_borrowed) ? data.most_borrowed : [];
+    const flagged = Array.isArray(data.flagged_books) ? data.flagged_books : [];
+
+    if ($('kpiBooks')) $('kpiBooks').textContent = totalBooks;
+    if ($('kpiBorrows')) $('kpiBorrows').textContent = totalBorrows;
+    if ($('kpiActiveLoans')) $('kpiActiveLoans').textContent = activeLoans;
+    if ($('kpiVisitors')) $('kpiVisitors').textContent = visitorCheckIns;
+
+    const availPct = totalBooks ? Math.round((availableCount / totalBooks) * 100) : 0;
+    if ($('healthRate')) $('healthRate').textContent = `${availPct}% Available`;
+
+    renderTrendChart(data.trend || [], period);
+
+    renderBars($('statusChart'), [
+      { label: 'Available', value: availableCount, color: 'green' },
+      { label: 'Borrowed', value: borrowedCount, color: 'yellow' },
+      { label: 'Damaged', value: damagedCount, color: 'red' },
+      { label: 'Missing', value: missingCount, color: 'red' }
+    ], totalBooks);
+
+    renderBars($('categoryChart'), topCats, totalBooks);
+
+    if ($('topBooksRows')) {
+      $('topBooksRows').innerHTML = rankedBooks.length
+        ? rankedBooks.map((b, i) => `
+            <tr>
+              <td><strong>#${i + 1}</strong></td>
+              <td><strong>${esc(b.title)}</strong><br><small>${esc(b.qr)}</small></td>
+              <td><span class="badge gray">${esc(b.category || 'General')}</span></td>
+              <td><strong>${Number(b.count || 0)}</strong></td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No borrowing history recorded yet.</td></tr>';
+    }
+
+    if ($('auditCount')) $('auditCount').textContent = `${flagged.length} flagged`;
+    if ($('auditRows')) {
+      $('auditRows').innerHTML = flagged.length
+        ? flagged.map(b => `
+            <tr>
+              <td><strong>${esc(b.qr)}</strong></td>
+              <td>${esc(b.title)}</td>
+              <td>${esc(b.author || '--')}</td>
+              <td>${typeof statusBadge === 'function' ? statusBadge(b.status) : esc(b.status)}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">No damaged or missing books.</td></tr>';
+    }
+
+    const pLabel = { ALL: 'All-Time', TODAY: 'Today', MONTH: 'This Month' }[period] || period;
+    const generated = new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    const profileName = (typeof getProfile === 'function' && getProfile()?.full_name) || 'Admin';
+    if ($('printMeta')) {
+      $('printMeta').textContent = `Period: ${pLabel} | Category: ${cat} | Generated: ${generated} by ${profileName}`;
+    }
+  }
+
+  async function fetchReports() {
+    if (isFetchingReports) return;
+    isFetchingReports = true;
+
+    try {
+      const period = encodeURIComponent(($('periodFilter') && $('periodFilter').value) || 'ALL');
+      const category = encodeURIComponent(($('categoryFilter') && $('categoryFilter').value) || 'ALL');
+      const res = await fetch(`api/reports-analytics.php?period=${period}&category=${category}&_=${Date.now()}`, {
+        cache: 'no-store'
+      });
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {
+        throw new Error(`Invalid JSON from api/reports-analytics.php (HTTP ${res.status}): ${rawText.slice(0, 160)}`);
+      }
+      if (!res.ok || !data || !data.ok) {
+        throw new Error((data && data.message) || `Failed to load analytics (HTTP ${res.status})`);
+      }
+
+      setError('');
+      populateCategories(data.categories || []);
+      renderReportData(data);
+    } catch (err) {
+      console.error('Reports error:', err);
+      setError(err instanceof Error ? err.message : 'Unable to load reports analytics.');
+      if (!latestReportData) {
+        renderReportData({
+          period: ($('periodFilter') && $('periodFilter').value) || 'ALL',
+          category: ($('categoryFilter') && $('categoryFilter').value) || 'ALL',
+          kpis: { total_books: 0, total_borrows: 0, active_loans: 0, visitor_check_ins: 0 },
+          health: { available: 0, borrowed: 0, damaged: 0, missing: 0 },
+          trend: [],
+          top_categories: [],
+          most_borrowed: [],
+          flagged_books: []
+        });
+      }
+    } finally {
+      isFetchingReports = false;
+    }
+  }
+
+  function csvRow(cells) {
+    return cells.map(val => `"${String(val ?? '').replace(/"/g, '""')}"`).join(',');
+  }
+
+  function exportReportCsv() {
+    const data = latestReportData;
+    if (!data) return;
+
+    const period = data.period || ($('periodFilter') && $('periodFilter').value) || 'ALL';
+    const cat = data.category || ($('categoryFilter') && $('categoryFilter').value) || 'ALL';
+    const kpis = data.kpis || {};
+    const health = data.health || {};
+    const totalBooks = Number(kpis.total_books || 0);
+    const totalBorrows = Number(kpis.total_borrows || 0);
+    const activeLoans = Number(kpis.active_loans || 0);
+    const visitorCheckIns = Number(kpis.visitor_check_ins || 0);
+
+    const availableCount = Number(health.available || 0);
+    const borrowedCount = Number(health.borrowed || 0);
+    const damagedCount = Number(health.damaged || 0);
+    const missingCount = Number(health.missing || 0);
+
+    const topCats = Array.isArray(data.top_categories) ? data.top_categories : [];
+    const rankedBooks = Array.isArray(data.most_borrowed) ? data.most_borrowed : [];
+    const flagged = Array.isArray(data.flagged_books) ? data.flagged_books : [];
+
+    const pLabel = { ALL: 'All-Time Records', TODAY: 'Today', MONTH: 'This Month' }[period] || period;
+    const generated = new Date().toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+    const pct = (n) => (totalBooks ? `${Math.round((n / totalBooks) * 100)}%` : '0%');
+
+    const lines = [
+      csvRow(['QUEZON CITY PUBLIC LIBRARY - ROXAS BRANCH']),
+      csvRow(['Reports & Analytics Export']),
+      csvRow(['Period', pLabel, 'Category Filter', cat, 'Generated', generated]),
+      '',
+      csvRow(['1. SUMMARY METRICS']),
+      csvRow(['Total Books', 'Total Borrows', 'Active Loans', 'Visitor Check-Ins']),
+      csvRow([totalBooks, totalBorrows, activeLoans, visitorCheckIns]),
+      '',
+      csvRow(['2. COLLECTION HEALTH BREAKDOWN']),
+      csvRow(['Status', 'Count', 'Percentage']),
+      csvRow(['Available', availableCount, pct(availableCount)]),
+      csvRow(['Borrowed', borrowedCount, pct(borrowedCount)]),
+      csvRow(['Damaged', damagedCount, pct(damagedCount)]),
+      csvRow(['Missing', missingCount, pct(missingCount)]),
+      '',
+      csvRow(['3. TOP CATEGORIES BY CATALOG VOLUME']),
+      csvRow(['Category', 'Book Count', 'Share']),
+      ...(topCats.length
+        ? topCats.map(c => csvRow([c.label, c.value, pct(c.value)]))
+        : [csvRow(['No categories recorded'])]),
+      '',
+      csvRow(['4. MOST BORROWED BOOKS']),
+      csvRow(['Rank', 'Book ID', 'Title', 'Category', 'Times Borrowed']),
+      ...(rankedBooks.length
+        ? rankedBooks.map((b, i) => csvRow([`#${i + 1}`, b.qr, b.title, b.category, b.count]))
+        : [csvRow(['No borrowing history recorded yet'])]),
+      '',
+      csvRow(['5. INVENTORY AUDIT (DAMAGED / MISSING)']),
+      csvRow(['Book ID', 'Title', 'Author', 'Condition']),
+      ...(flagged.length
+        ? flagged.map(b => csvRow([b.qr, b.title, b.author, b.status]))
+        : [csvRow(['No damaged or missing books'])])
+    ];
+
+    const csv = '\uFEFF' + lines.join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `QCPL-Roxas-Analytics-Report-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handlePrintReport() {
+    const printImg = $('activityChartPrintImg');
+    if (printImg && trendChartInstance) {
+      printImg.src = trendChartInstance.toBase64Image();
+    }
+    window.print();
+  }
+
+  $('periodFilter').addEventListener('change', fetchReports);
+  $('categoryFilter').addEventListener('change', fetchReports);
+  $('exportCsvBtn').addEventListener('click', exportReportCsv);
+  $('printReportBtn').addEventListener('click', handlePrintReport);
+
+  window.addEventListener('storage', fetchReports);
+  if ('BroadcastChannel' in window) {
+    const syncChannel = new BroadcastChannel('dbah_books_sync');
+    syncChannel.addEventListener('message', fetchReports);
+  }
+
+  fetchReports();
+})();
+</script>
+</body>
+</html>

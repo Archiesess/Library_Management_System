@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | My Profile</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body data-page="profile" data-title="My Profile" data-subtitle="Your librarian account details">
+
+<main class="main">
+  <div class="content">
+    <div class="two-col">
+      <div class="card profile-head">
+        <div class="avatar lg" data-p="initials"></div>
+        <h2 class="profile-name" data-p="name"></h2>
+        <p data-p="role"></p>
+        <small data-p="email"></small>
+        <span class="badge green" id="statusBadge">Active Session</span>
+        <a class="btn btn-danger profile-signout" id="signOut" href="login.html">Sign Out</a>
+      </div>
+      <div class="card" id="profileDetails">
+        <h2>Account Details</h2>
+        <div class="row">
+          <div class="field"><label for="librarianId">Librarian ID</label><input id="librarianId" readonly></div>
+          <div class="field"><label for="accountStatus">Account Status</label><input id="accountStatus" readonly></div>
+        </div>
+        <div class="field"><label for="name">Full Name</label><input id="name" readonly></div>
+        <div class="row">
+          <div class="field"><label for="bday">Birthday</label><input id="bday" type="date" readonly></div>
+          <div class="field"><label for="email">Email</label><input id="email" type="email" readonly></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="dateHired">Date Hired</label><input id="dateHired" readonly></div>
+          <div class="field"><label for="branch">Assigned Branch</label><input id="branch" readonly></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+function populateProfile(p) {
+  if (!p) return;
+  $('librarianId').value = p.librarian_id ?? '--';
+  $('accountStatus').value = Number(p.is_active) === 0 ? 'Inactive' : 'Active';
+  $('name').value = p.full_name || '';
+  $('bday').value = p.bday || '';
+  $('email').value = p.email || '';
+  $('dateHired').value = p.date_hired || '--';
+  $('branch').value = BRANCH;
+
+  const badge = $('statusBadge');
+  if (badge) {
+    const active = Number(p.is_active) !== 0;
+    badge.className = 'badge ' + (active ? 'green' : 'gray');
+    badge.textContent = active ? 'Active Session' : 'Inactive Account';
+  }
+}
+
+populateProfile(getProfile());
+document.addEventListener('dbah:profile-loaded', e => populateProfile(e.detail));
+
+$('signOut').addEventListener('click', () => {
+  sessionStorage.removeItem('librarian_id');
+  sessionStorage.removeItem('email');
+  sessionStorage.removeItem('full_name');
+});
+</script>
+</body>
+</html>

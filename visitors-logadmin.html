@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QCPL - Roxas Branch | Visitors Log Book</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body data-page="visitors-log" data-title="Visitors Log Book" data-subtitle="Complete record of library visitors and borrowed books">
+
+<main class="main">
+  <div class="content">
+    <div class="top-bar">
+      <div class="live-clock-box">
+        <span class="live-dot"></span>
+        <span id="liveDate">Loading date...</span>
+        <span>|</span>
+        <span id="liveTime">--:--:--</span>
+      </div>
+      <div class="actions" id="pageActions">
+        <a class="btn btn-primary" href="qr-scanner.html">Scan / Borrow Book</a>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="text" id="search" placeholder="Search by name, email, contact number, age, or book...">
+      <select id="status">
+        <option value="ALL">All Visitors</option>
+        <option value="CLEAR">Clear (No Unreturned Books)</option>
+        <option value="UNRETURNED">Has Unreturned Book</option>
+      </select>
+      <div class="date-controls">
+        <input type="date" id="dateFilter" title="Filter by date">
+        <button type="button" class="btn-subtle active" id="btnToday">Today</button>
+        <button type="button" class="btn-subtle" id="btnAllDates">All Dates</button>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Visitor &amp; Email</th>
+            <th>Contact &amp; Age</th>
+            <th>Time In</th>
+            <th>Borrowed Books</th>
+            <th>Book Status</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td colspan="6" class="empty">Loading visitor logs from database...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<script src="db.js"></script>
+<script src="admin.js"></script>
+<script>
+try {
+  localStorage.removeItem('library_visitors_log');
+  const rawDb = localStorage.getItem('qcpl_db_v1');
+  if (rawDb) {
+    const parsed = JSON.parse(rawDb);
+    if (parsed && typeof parsed === 'object') {
+      parsed.users = [];
+      parsed.log_book = [];
+      parsed.borrowing_records = [];
+      localStorage.setItem('qcpl_db_v1', JSON.stringify(parsed));
+    }
+  }
+} catch (e) { /* ignore storage errors */ }
+
+function getLocalYMD(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+let currentTodayYMD = getLocalYMD();
+let liveVisits = [];
+let hasLoadedOnce = false;
+let lastSnapshot = '';
+let isFetchingVisitors = false;
+
+function updateClock() {
+  const now = new Date();
+  $('liveDate').textContent = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+  $('liveTime').textContent = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+
+  const latestYMD = getLocalYMD(now);
+  if (latestYMD !== currentTodayYMD) {
+    const wasViewingToday = $('dateFilter').value === currentTodayYMD;
+    currentTodayYMD = latestYMD;
+    if (wasViewingToday) {
+      $('dateFilter').value = currentTodayYMD;
+      if (hasLoadedOnce) render();
+    }
+  }
+}
+
+function updateDateButtons() {
+  const selected = $('dateFilter').value;
+  $('btnToday').classList.toggle('active', selected === currentTodayYMD);
+  $('btnAllDates').classList.toggle('active', selected === '');
+}
+
+function render() {
+  if (!hasLoadedOnce) return;
+
+  const query = $('search').value.toLowerCase();
+  const bookFilter = $('status').value;
+  const selectedDate = $('dateFilter').value;
+
+  const list = liveVisits.filter(v => {
+    const borrowings = Array.isArray(v.borrowings) ? v.borrowings : [];
+    const text = [
+      v.name,
+      v.email,
+      v.contactNumber,
+      v.age,
+      ...borrowings.map(b => (b.qr || '') + ' ' + (b.title || ''))
+    ].join(' ').toLowerCase();
+
+    const matchesDate = !selectedDate || v.date === selectedDate;
+    const hasUnreturned = Boolean(v.hasUnreturned);
+
+    const matchesBookFilter =
+      bookFilter === 'ALL' ||
+      (bookFilter === 'UNRETURNED' && hasUnreturned) ||
+      (bookFilter === 'CLEAR' && !hasUnreturned);
+
+    return matchesDate && matchesBookFilter && text.includes(query);
+  });
+
+  $('rows').innerHTML = list.map(v => visitorRow(v, true)).join('')
+    || '<tr><td colspan="6" class="empty">No visitor log records found in database for this filter.</td></tr>';
+
+  updateDateButtons();
+}
+
+async function fetchVisitorsEndpoint(url) {
+  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}_=${Date.now()}`, { cache: 'no-store' });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.ok || !Array.isArray(data.visits)) {
+    throw new Error((data && data.message) || `Failed from ${url}`);
+  }
+  return data.visits;
+}
+
+async function fetchVisitorsFromDb(forceRender = false) {
+  if (isFetchingVisitors) return;
+  isFetchingVisitors = true;
+
+  try {
+    let visits = null;
+    for (const url of ['api/get-visitors.php', 'api/visitors-log.php']) {
+      try {
+        visits = await fetchVisitorsEndpoint(url);
+        break;
+      } catch (_) {
+        // try next endpoint
+      }
+    }
+
+    if (!Array.isArray(visits)) {
+      if (!hasLoadedOnce) {
+        hasLoadedOnce = true;
+        $('rows').innerHTML = '<tr><td colspan="6" class="empty">Unable to load visitor logs from database.</td></tr>';
+      }
+      return;
+    }
+
+    const snapshot = JSON.stringify(visits);
+    const shouldRender = !hasLoadedOnce || forceRender || snapshot !== lastSnapshot;
+    lastSnapshot = snapshot;
+    hasLoadedOnce = true;
+
+    if (shouldRender) {
+      liveVisits = visits.map(v => ({
+        ...v,
+        borrowings: Array.isArray(v.borrowings) ? v.borrowings : [],
+        hasUnreturned: Boolean(v.hasUnreturned)
+      }));
+      render();
+    }
+  } catch (err) {
+    if (!hasLoadedOnce) {
+      hasLoadedOnce = true;
+      $('rows').innerHTML = '<tr><td colspan="6" class="empty">Network error loading visitor logs.</td></tr>';
+    }
+  } finally {
+    isFetchingVisitors = false;
+  }
+}
+
+$('dateFilter').value = param('date') || currentTodayYMD;
+$('search').value = param('q');
+if (param('status')) $('status').value = param('status');
+
+$('search').addEventListener('input', render);
+$('status').addEventListener('change', render);
+$('dateFilter').addEventListener('change', render);
+
+$('btnToday').addEventListener('click', () => {
+  $('dateFilter').value = currentTodayYMD;
+  render();
+});
+
+$('btnAllDates').addEventListener('click', () => {
+  $('dateFilter').value = '';
+  render();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) fetchVisitorsFromDb();
+});
+
+window.addEventListener('storage', () => fetchVisitorsFromDb(true));
+if ('BroadcastChannel' in window) {
+  const syncChannel = new BroadcastChannel('dbah_books_sync');
+  syncChannel.addEventListener('message', () => {
+    fetchVisitorsFromDb(true);
+  });
+}
+
+updateClock();
+updateDateButtons();
+setInterval(updateClock, 1000);
+fetchVisitorsFromDb(true);
+setInterval(() => fetchVisitorsFromDb(false), 3000);
+</script>
+</body>
+</html>
